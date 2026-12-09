@@ -1,0 +1,341 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Météo du Train</title>
+<style>
+/* Layout: colonne unique, formulaire en haut, puis une ligne de voyage verticale (une halte = une ligne) */
+:root{
+  --bg:#f2f4f6; --panel:#ffffff; --fg:#14202b; --muted:#5d6b78; --line:#d9dfe5;
+  --accent:#0b6e8f; --accent-fg:#fff; --warn:#b4540a; --bad:#b3261e; --good:#1f7a4d;
+  --font:"Inter",system-ui,-apple-system,"Segoe UI",sans-serif;
+  --mono:"JetBrains Mono",ui-monospace,Menlo,Consolas,monospace;
+}
+@media (prefers-color-scheme:dark){:root{--bg:#0f161c;--panel:#18222b;--fg:#e6edf3;--muted:#93a3b1;--line:#2a3743;--accent:#4fb7d9;--accent-fg:#06222c;--warn:#f0a35c;--bad:#ff8a80;--good:#6fd0a0}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.5 var(--font)}
+main{max-width:720px;margin:0 auto;padding:24px 16px 48px}
+h1{font-size:1.5rem;margin:0 0 4px;letter-spacing:-.01em}
+.sub{color:var(--muted);margin:0 0 20px}
+form{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:16px;display:grid;gap:14px}
+.row{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+label{display:grid;gap:4px;font-size:.8rem;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.05em}
+input,textarea{font:inherit;color:var(--fg);background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:9px 10px;width:100%;text-transform:none;letter-spacing:0;font-weight:400}
+textarea{font-family:var(--mono);font-size:.9rem;min-height:150px;resize:vertical}
+:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.hint{font-size:.78rem;color:var(--muted);font-weight:400;text-transform:none;letter-spacing:0}
+button{font:inherit;font-weight:600;border:0;border-radius:6px;padding:10px 16px;cursor:pointer;background:var(--accent);color:var(--accent-fg)}
+button.ghost{background:transparent;color:var(--accent);border:1px solid var(--line)}
+button:disabled{opacity:.6;cursor:wait}
+.actions{display:flex;gap:10px;flex-wrap:wrap}
+#status{margin:16px 0 0;color:var(--muted);min-height:1.5em}
+#summary{margin:18px 0 0;padding:12px 14px;border-radius:8px;background:var(--panel);border:1px solid var(--line)}
+#summary[hidden]{display:none}
+ol{list-style:none;margin:18px 0 0;padding:0;position:relative}
+li{display:grid;grid-template-columns:64px 1fr;gap:14px;padding:0 0 18px;position:relative}
+li::before{content:"";position:absolute;left:73px;top:14px;bottom:-4px;width:2px;background:var(--line)}
+li:last-child::before{display:none}
+.time{font-family:var(--mono);font-weight:600;font-size:1.05rem;padding-top:12px;font-variant-numeric:tabular-nums}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px 14px;margin-left:12px;position:relative;min-width:0}
+.card::before{content:"";position:absolute;left:-19px;top:17px;width:10px;height:10px;border-radius:50%;background:var(--accent);box-shadow:0 0 0 3px var(--bg)}
+.card.warn::before{background:var(--warn)} .card.bad::before{background:var(--bad)}
+.name{font-weight:600;overflow-wrap:anywhere}
+.place{font-size:.8rem;color:var(--muted)}
+.wx{display:flex;align-items:center;gap:12px;margin-top:8px;flex-wrap:wrap}
+.ico{font-size:1.8rem;line-height:1}
+.temp{font-size:1.5rem;font-weight:700;font-variant-numeric:tabular-nums}
+.desc{font-weight:500}
+.meta{display:flex;gap:14px;flex-wrap:wrap;font-size:.85rem;color:var(--muted);margin-top:6px;font-variant-numeric:tabular-nums}
+.alert{color:var(--bad);font-weight:600} .warnt{color:var(--warn);font-weight:600}
+.err{color:var(--bad)}
+.gtfs{display:grid;gap:8px;padding:12px;border:1px dashed var(--line);border-radius:8px}
+.gtfs p{margin:0} a{color:var(--accent)}
+@media (max-width:480px){.row{grid-template-columns:1fr} li{grid-template-columns:52px 1fr;gap:8px} li::before{left:61px}}
+</style>
+</head>
+<body>
+<main>
+  <h1>Météo du Train</h1>
+  <p class="sub">Saisissez le numéro du train et sa desserte : la météo est donnée pour l'heure de passage dans chaque gare.</p>
+
+  <form id="f">
+    <div class="row">
+      <label for="num">Numéro de train
+        <input id="num" value="TGV 6609" autocomplete="off">
+      </label>
+      <label for="date">Date du voyage
+        <input id="date" type="date" required>
+      </label>
+    </div>
+    <div class="gtfs">
+      <label for="gtfs">Horaires SNCF (fichier GTFS, facultatif)
+        <input id="gtfs" type="file" accept=".zip">
+        <span class="hint">Téléchargez une fois le <a href="https://eu.ftp.opendatasoft.com/sncf/plandata/Export_OpenData_SNCF_GTFS_NewTripId.zip">GTFS SNCF</a> (6 Mo, ne le décompressez pas), puis choisissez-le ici. Le fichier reste sur votre ordinateur.</span>
+      </label>
+      <div class="actions"><button type="button" class="ghost" id="find" disabled>Remplir la desserte depuis le GTFS</button>
+        <button type="button" class="ghost" id="forget" hidden>Oublier le fichier</button></div>
+      <p class="hint" id="gstatus"></p>
+    </div>
+    <label for="stops">Desserte (une gare par ligne : nom, puis heure)
+      <textarea id="stops" spellcheck="false">Paris Gare de Lyon 08:15
+Dijon 09:46
+Lyon Part-Dieu 10:47
+Valence 11:50
+Avignon 12:26
+Marseille Saint-Charles 13:08</textarea>
+      <span class="hint">Format : « Gare 08:15 ». Une heure plus petite que la précédente est comptée le lendemain. Le nom de ville suffit pour localiser la gare.</span>
+    </label>
+    <div class="actions">
+      <button id="go" type="submit">Afficher la météo</button>
+      <button type="button" class="ghost" id="clear">Effacer</button>
+    </div>
+  </form>
+
+  <p id="status" role="status" aria-live="polite"></p>
+  <div id="summary" hidden></div>
+  <ol id="out"></ol>
+</main>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const WMO = {0:["☀️","Ciel dégagé"],1:["🌤️","Plutôt dégagé"],2:["⛅","Partiellement nuageux"],3:["☁️","Couvert"],
+45:["🌫️","Brouillard"],48:["🌫️","Brouillard givrant"],51:["🌦️","Bruine légère"],53:["🌦️","Bruine"],55:["🌧️","Bruine dense"],
+56:["🌧️","Bruine verglaçante"],57:["🌧️","Bruine verglaçante"],61:["🌧️","Pluie faible"],63:["🌧️","Pluie"],65:["🌧️","Pluie forte"],
+66:["🌧️","Pluie verglaçante"],67:["🌧️","Pluie verglaçante"],71:["🌨️","Neige faible"],73:["🌨️","Neige"],75:["❄️","Neige forte"],
+77:["🌨️","Grains de neige"],80:["🌦️","Averses faibles"],81:["🌧️","Averses"],82:["⛈️","Averses violentes"],
+85:["🌨️","Averses de neige"],86:["❄️","Averses de neige fortes"],95:["⛈️","Orage"],96:["⛈️","Orage et grêle"],99:["⛈️","Orage et forte grêle"]};
+const wmo = c => WMO[c] || ["❔","Conditions inconnues"];
+
+// Date par défaut : aujourd'hui (heure locale)
+(function(){const d=new Date();$("date").value=d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0");})();
+
+function parseStops(text){
+  const stops=[];
+  for(const raw of text.split(/\r?\n/)){
+    const line=raw.trim(); if(!line) continue;
+    const m=line.match(/^(.*?)[\s,;\-–|]*(\d{1,2})\s*[:hH]\s*(\d{2})?\s*$/);
+    if(!m||!m[1].trim()) throw new Error("Ligne illisible : « "+line+" ». Format attendu : Gare 08:15");
+    const h=+m[2], mi=+(m[3]||0);
+    if(h>23||mi>59) throw new Error("Heure invalide : « "+line+" »");
+    stops.push({name:m[1].trim(),h,mi});
+  }
+  if(!stops.length) throw new Error("Ajoutez au moins une gare.");
+  return stops;
+}
+
+function addDays(iso,n){const d=new Date(iso+"T12:00:00Z");d.setUTCDate(d.getUTCDate()+n);return d.toISOString().slice(0,10);}
+
+async function getJSON(url){
+  const r=await fetch(url); if(!r.ok) throw new Error("Service météo indisponible ("+r.status+")");
+  return r.json();
+}
+
+/* ---------- GTFS ---------- */
+let GTFS=null;            // {zip, tripsText}
+const KNOWN={};           // nom de gare -> {lat,lon} (venant du GTFS)
+
+function csvLine(l){
+  const o=[];let cur="",q=false;
+  for(let i=0;i<l.length;i++){const c=l[i];
+    if(q){if(c==='"'){if(l[i+1]==='"'){cur+='"';i++;}else q=false;}else cur+=c;}
+    else if(c==='"')q=true; else if(c===","){o.push(cur);cur="";} else cur+=c;}
+  o.push(cur);return o;
+}
+function* lines(text){let i=0;while(i<text.length){let j=text.indexOf("\n",i);if(j<0)j=text.length;yield text.slice(i,j).replace(/\r$/,"");i=j+1;}}
+function table(text,want){ // renvoie un tableau d'objets, filtré par want(row) si fourni
+  const it=lines(text.replace(/^﻿/,"")),h=csvLine(it.next().value||"");const rows=[];
+  for(const l of it){if(!l)continue;const v=csvLine(l);const r={};h.forEach((k,n)=>r[k]=v[n]);if(!want||want(r))rows.push(r);}
+  return rows;
+}
+async function zipText(zip,name){const f=zip.file(name)||zip.file(new RegExp("(^|/)"+name+"$"))[0];return f?f.async("string"):null;}
+
+/* Mémorisation du zip dans le navigateur (IndexedDB) pour ne pas le recharger */
+const DB={
+  open(){return new Promise((ok,ko)=>{const r=indexedDB.open("meteo-train",1);r.onupgradeneeded=()=>r.result.createObjectStore("f");r.onsuccess=()=>ok(r.result);r.onerror=()=>ko(r.error);});},
+  async run(mode,fn){const db=await this.open();return new Promise((ok,ko)=>{const t=db.transaction("f",mode),q=fn(t.objectStore("f"));t.oncomplete=()=>ok(q&&q.result);t.onerror=()=>ko(t.error);});},
+  get(){return this.run("readonly",s=>s.get("gtfs"));},
+  put(v){return this.run("readwrite",s=>s.put(v,"gtfs"));},
+  del(){return this.run("readwrite",s=>s.delete("gtfs"));}
+};
+
+async function loadGtfs(blob,label,fromStore){
+  const g=$("gstatus");g.className="hint";
+  try{
+    if(!window.JSZip)throw new Error("JSZip n'a pas pu être chargé (connexion ?).");
+    g.textContent="Lecture du GTFS…";
+    const zip=await JSZip.loadAsync(blob);
+    const trips=await zipText(zip,"trips.txt");
+    if(!trips||!zip.file(/stop_times\.txt$/).length)throw new Error("Ce zip ne ressemble pas à un GTFS (trips.txt ou stop_times.txt manquant).");
+    GTFS={zip,trips:table(trips)};
+    $("find").disabled=false;$("forget").hidden=false;
+    let saved="";
+    if(!fromStore){try{await DB.put({blob,label,at:Date.now()});saved=" Mémorisé dans ce navigateur.";}catch(e){saved=" (mémorisation impossible dans ce navigateur)";}}
+    let per="";const fi=zip.file(/feed_info\.txt$/)[0];
+    if(fi){const r=table(await fi.async("string"))[0]||{};if(r.feed_start_date)per=" Valable du "+r.feed_start_date.replace(/(\d{4})(\d\d)(\d\d)/,"$3/$2/$1")+" au "+r.feed_end_date.replace(/(\d{4})(\d\d)(\d\d)/,"$3/$2/$1")+".";}
+    g.textContent=(label?label+" : ":"")+GTFS.trips.length.toLocaleString("fr-FR")+" circulations."+per+saved;
+  }catch(err){GTFS=null;$("find").disabled=true;g.textContent=err.message;g.className="hint err";}
+}
+$("gtfs").addEventListener("change",e=>{const f=e.target.files[0];if(f)loadGtfs(f,f.name,false);});
+$("forget").addEventListener("click",async()=>{
+  try{await DB.del();}catch(e){}
+  GTFS=null;$("find").disabled=true;$("forget").hidden=true;$("gtfs").value="";$("gstatus").className="hint";$("gstatus").textContent="Fichier oublié. Choisissez un GTFS pour recommencer.";
+});
+(async()=>{ // au démarrage : reprend le zip mémorisé s'il existe
+  try{const s=await DB.get();if(s&&s.blob)loadGtfs(s.blob,s.label||"GTFS mémorisé",true);}catch(e){}
+})();
+
+function activeServices(cal,cdates,iso){
+  const ymd=iso.replace(/-/g,""),dow=["sunday","monday","tuesday","wednesday","thursday","friday","saturday"][new Date(iso+"T12:00:00Z").getUTCDay()];
+  const on=new Set();
+  for(const c of cal)if(c.start_date<=ymd&&ymd<=c.end_date&&c[dow]==="1")on.add(c.service_id);
+  for(const d of cdates)if(d.date===ymd){if(d.exception_type==="1")on.add(d.service_id);else if(d.exception_type==="2")on.delete(d.service_id);}
+  return on;
+}
+const gt=s=>{const m=(s||"").match(/^(\d+):(\d{2})/);return m?{h:+m[1],mi:+m[2]}:null;};
+
+$("find").addEventListener("click",async()=>{
+  const g=$("gstatus");g.className="hint";
+  const num=($("num").value.match(/\d+/)||[""])[0];
+  if(!num){g.textContent="Saisissez un numéro de train.";g.className="hint err";return;}
+  try{
+    g.textContent="Recherche du train "+num+"…";
+    const re=new RegExp("(?<!\\d)"+num+"(?!\\d)");
+    // Dans le GTFS SNCF, le numéro de train est dans trip_headsign (et dans trip_id)
+    let cand=GTFS.trips.filter(t=>(t.trip_short_name||t.trip_headsign||"").trim()===num);
+    if(!cand.length)cand=GTFS.trips.filter(t=>re.test(t.trip_id||""));
+    if(!cand.length)throw new Error("Train "+num+" introuvable dans ce GTFS.");
+    const [cal,cd]=await Promise.all([zipText(GTFS.zip,"calendar.txt"),zipText(GTFS.zip,"calendar_dates.txt")]);
+    const on=activeServices(cal?table(cal):[],cd?table(cd):[],$("date").value);
+    const todays=cand.filter(t=>on.has(t.service_id));
+    if(!todays.length)throw new Error("Le train "+num+" existe ("+cand.length+" circulation(s)) mais ne circule pas le "+$("date").value+" d'après ce GTFS.");
+    const trip=todays[0],id=trip.trip_id;
+    const st=table(await zipText(GTFS.zip,"stop_times.txt"),r=>r.trip_id===id).sort((a,b)=>+a.stop_sequence-+b.stop_sequence);
+    const ids=new Set(st.map(r=>r.stop_id));
+    const stops={};for(const s of table(await zipText(GTFS.zip,"stops.txt"),r=>ids.has(r.stop_id)))stops[s.stop_id]=s;
+    const out=[];
+    for(const r of st){
+      const s=stops[r.stop_id];const t=gt(r.departure_time)||gt(r.arrival_time);if(!s||!t)continue;
+      const name=(s.stop_name||"").replace(/^Gare de /i,"").replace(/\s+Hall\b.*$/i,"").trim()||r.stop_id;
+      KNOWN[name]={lat:+s.stop_lat,lon:+s.stop_lon};
+      out.push(name+" "+String(t.h%24).padStart(2,"0")+":"+String(t.mi).padStart(2,"0"));
+    }
+    if(!out.length)throw new Error("Aucune halte exploitable pour ce train.");
+    $("stops").value=out.join("\n");
+    g.textContent="Train "+num+" : "+out.length+" gares, "+out[0].replace(/ \d\d:\d\d$/,"")+" → "+out[out.length-1].replace(/ \d\d:\d\d$/,"")+(todays.length>1?" ("+todays.length+" circulations ce jour-là, la première est affichée)":"")+".";
+  }catch(err){g.textContent=err.message;g.className="hint err";}
+});
+
+async function geocode(name){
+  if(KNOWN[name])return {name,latitude:KNOWN[name].lat,longitude:KNOWN[name].lon,admin1:"coordonnées GTFS"};
+  const clean=n=>n.replace(/\b(gare|saint|st)\b\.?\s*(de|du|des|d')?\s*/gi,m=>/saint|st/i.test(m)?m:"").replace(/\s+/g," ").trim();
+  const candidates=[...new Set([name, clean(name), name.split(/[\s-]/)[0]].filter(s=>s&&s.length>1))];
+  for(const q of candidates){
+    const j=await getJSON("https://geocoding-api.open-meteo.com/v1/search?count=5&language=fr&format=json&name="+encodeURIComponent(q));
+    if(j.results&&j.results.length){
+      const fr=j.results.find(r=>r.country_code==="FR")||j.results[0];
+      return fr;
+    }
+  }
+  return null;
+}
+
+async function forecast(lat,lon,d0,d1){
+  const p=new URLSearchParams({latitude:lat,longitude:lon,timezone:"auto",start_date:d0,end_date:d1,
+    hourly:"temperature_2m,apparent_temperature,precipitation_probability,precipitation,weather_code,wind_speed_10m,wind_gusts_10m"});
+  return getJSON("https://api.open-meteo.com/v1/forecast?"+p);
+}
+
+function pickHour(fc,iso,h,mi){
+  // L'heure arrondie à l'heure la plus proche ; l'API renvoie des heures locales du lieu
+  let hh=h+(mi>=30?1:0), day=iso;
+  if(hh===24){hh=0;day=addDays(iso,1);}
+  const key=day+"T"+String(hh).padStart(2,"0")+":00";
+  const i=fc.hourly.time.indexOf(key);
+  if(i<0) return null;
+  const g=k=>fc.hourly[k][i];
+  return {temp:g("temperature_2m"),feel:g("apparent_temperature"),pop:g("precipitation_probability"),rain:g("precipitation"),
+          code:g("weather_code"),wind:g("wind_speed_10m"),gust:g("wind_gusts_10m")};
+}
+
+function severity(w){
+  if(!w) return "";
+  if(w.code>=95||w.gust>=80||w.code===75||w.code===86||w.code===65||w.code===82) return "bad";
+  if(w.rain>=1||w.code>=45||w.gust>=55||w.temp<=0||w.temp>=33) return "warn";
+  return "";
+}
+
+function el(tag,cls,text){const e=document.createElement(tag);if(cls)e.className=cls;if(text!=null)e.textContent=text;return e;}
+const fmt=(v,u)=>v==null?"–":Math.round(v)+u;
+
+function render(rows){
+  const out=$("out"); out.textContent="";
+  for(const r of rows){
+    const li=el("li");
+    li.appendChild(el("div","time",String(r.h).padStart(2,"0")+":"+String(r.mi).padStart(2,"0")));
+    const sev=severity(r.w);
+    const card=el("div","card"+(sev?" "+sev:""));
+    card.appendChild(el("div","name",r.name));
+    if(r.place) card.appendChild(el("div","place",r.place));
+    if(r.w){
+      const [ico,desc]=wmo(r.w.code);
+      const wx=el("div","wx");
+      wx.appendChild(el("span","ico",ico));
+      wx.appendChild(el("span","temp",fmt(r.w.temp,"°C")));
+      wx.appendChild(el("span","desc",desc));
+      card.appendChild(wx);
+      const m=el("div","meta");
+      m.appendChild(el("span",null,"Ressenti "+fmt(r.w.feel,"°C")));
+      m.appendChild(el("span",r.w.pop>=60?"warnt":null,"Pluie "+fmt(r.w.pop,"%")+" · "+(r.w.rain??0).toFixed(1)+" mm"));
+      m.appendChild(el("span",r.w.gust>=55?"warnt":null,"Vent "+fmt(r.w.wind,"")+" km/h, rafales "+fmt(r.w.gust,"")));
+      card.appendChild(m);
+    } else {
+      card.appendChild(el("div",r.err?"err meta":"meta",r.err||"Pas de prévision pour cette heure."));
+    }
+    li.appendChild(card); out.appendChild(li);
+  }
+  const ok=rows.filter(r=>r.w);
+  const s=$("summary");
+  if(!ok.length){s.hidden=true;return;}
+  const wet=ok.filter(r=>r.w.rain>=0.5).map(r=>r.name);
+  const t=ok.map(r=>r.w.temp), mn=Math.min(...t), mx=Math.max(...t);
+  const gust=ok.reduce((a,r)=>r.w.gust>a.w.gust?r:a);
+  const bits=["Températures de "+Math.round(mn)+" à "+Math.round(mx)+" °C sur le trajet."];
+  bits.push(wet.length?"Pluie attendue à : "+wet.join(", ")+".":"Aucune pluie significative attendue.");
+  bits.push("Rafales maximales : "+Math.round(gust.w.gust)+" km/h à "+gust.name+".");
+  s.textContent=bits.join(" "); s.hidden=false;
+}
+
+$("f").addEventListener("submit",async ev=>{
+  ev.preventDefault();
+  const go=$("go"),st=$("status"); st.className=""; $("summary").hidden=true; $("out").textContent="";
+  let stops;
+  try{stops=parseStops($("stops").value);}catch(e){st.textContent=e.message;st.className="err";return;}
+  go.disabled=true; st.textContent="Recherche des gares et des prévisions…";
+  try{
+    // Calcule la date réelle de chaque halte (passage minuit)
+    let day=$("date").value, prev=-1;
+    for(const s of stops){const m=s.h*60+s.mi; if(m<prev) day=addDays(day,1); prev=m; s.day=day;}
+    const rows=await Promise.all(stops.map(async s=>{
+      const row={name:s.name,h:s.h,mi:s.mi,w:null};
+      try{
+        const g=await geocode(s.name);
+        if(!g){row.err="Gare introuvable : essayez le nom de la ville.";return row;}
+        row.place=[g.name,g.admin1].filter(Boolean).join(", ");
+        const fc=await forecast(g.latitude,g.longitude,s.day,addDays(s.day,1));
+        row.w=pickHour(fc,s.day,s.h,s.mi);
+      }catch(e){row.err=e.message;}
+      return row;
+    }));
+    render(rows);
+    const n=$("num").value.trim();
+    st.textContent=(n?n+" · ":"")+new Date($("date").value+"T12:00:00").toLocaleDateString("fr-FR",{weekday:"long",day:"numeric",month:"long"})+" · prévisions Open-Meteo";
+  }catch(e){st.textContent=e.message;st.className="err";}
+  finally{go.disabled=false;}
+});
+$("clear").addEventListener("click",()=>{$("stops").value="";$("out").textContent="";$("summary").hidden=true;$("status").textContent="";$("stops").focus();});
+</script>
+</body>
+</html>
